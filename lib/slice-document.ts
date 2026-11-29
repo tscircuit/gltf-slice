@@ -1,11 +1,9 @@
-import { Logger, type Document, type Material } from "@gltf-transform/core"
+import { type Document, Logger } from "@gltf-transform/core"
 import { cloneDocument, prune } from "@gltf-transform/functions"
 import { buildCapPrimitive } from "./build-cap-primitive"
+import { CapMaterialProvider } from "./cap-material-provider"
 import { clipPrimitive } from "./clip-primitive"
-import {
-  createHatchTexture,
-  resolveHatchTextureOptions,
-} from "./create-hatch-texture"
+import { resolveHatchTextureOptions } from "./create-hatch-texture"
 import { resolveSlicePlane } from "./resolve-slice-plane"
 import type {
   SliceDocumentResult,
@@ -13,21 +11,6 @@ import type {
   SliceSpec,
   SliceStats,
 } from "./types"
-
-function createEmptyStats(): SliceStats {
-  return {
-    nodesVisited: 0,
-    nodesSliced: 0,
-    meshesCreated: 0,
-    sourceTriangles: 0,
-    surfaceTriangles: 0,
-    capTriangles: 0,
-    outputTriangles: 0,
-    capLoops: 0,
-    openChains: 0,
-    removedTriangles: 0,
-  }
-}
 
 /**
  * Slices every static mesh instance in a glTF Transform Document. By default the
@@ -47,35 +30,25 @@ export async function sliceDocument(
   const document = options.inPlace ? source : cloneDocument(source)
   const root = document.getRoot()
   const buffer = root.listBuffers()[0] ?? document.createBuffer("buffer")
-  const stats = createEmptyStats()
-  let capMaterial: Material | null = null
-
-  const getCapMaterial = (): Material => {
-    if (capMaterial) return capMaterial
-    const texture = document
-      .createTexture("gltf-slice-diagonal-hatch")
-      .setImage(createHatchTexture(hatch))
-      .setMimeType("image/png")
-    capMaterial = document
-      .createMaterial(options.capMaterialName ?? "gltf-slice interior")
-      .setBaseColorFactor([1, 1, 1, 1])
-      .setBaseColorTexture(texture)
-      .setMetallicFactor(0)
-      .setRoughnessFactor(1)
-      .setDoubleSided(true)
-      .setExtras({
-        gltfSlice: {
-          texture: "diagonal-hatch",
-          plane: plane.plane,
-          side: plane.side,
-          offset: plane.offset,
-        },
-      })
-    if (hatch.background[3] < 255 || hatch.lineColor[3] < 255) {
-      capMaterial.setAlphaMode("BLEND")
-    }
-    return capMaterial
+  const stats: SliceStats = {
+    nodesVisited: 0,
+    nodesSliced: 0,
+    meshesCreated: 0,
+    sourceTriangles: 0,
+    surfaceTriangles: 0,
+    capTriangles: 0,
+    outputTriangles: 0,
+    capLoops: 0,
+    openChains: 0,
+    removedTriangles: 0,
   }
+  const capMaterialProvider = new CapMaterialProvider({
+    document,
+    hatch,
+    plane,
+    capMaterialName: options.capMaterialName,
+  })
+  const getCapMaterial = capMaterialProvider.get.bind(capMaterialProvider)
 
   const nodes = [...root.listNodes()]
   for (const node of nodes) {
@@ -152,7 +125,7 @@ export async function sliceDocument(
     await document.transform(
       prune({
         keepAttributes: true,
-        keepExtras: true,
+        keepExtras: false,
         keepLeaves: true,
         keepSolidTextures: true,
       }),
